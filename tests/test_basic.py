@@ -358,6 +358,29 @@ def test_session_using_samesite_attribute(app, client):
     assert "samesite=lax" in cookie
 
 
+@pytest.mark.parametrize("samesite", ["Lax", "Strict"])
+def test_session_cookie_httponly_with_samesite(app, client, samesite):
+    app.config.update(SESSION_COOKIE_SAMESITE=samesite)
+
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    @app.route("/clear")
+    def clear():
+        flask.session.pop("testing", None)
+        return "Goodbye World"
+
+    rv = client.get("/")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+
+    rv = client.get("/clear")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+
+
 def test_missing_session(app):
     app.secret_key = None
 
@@ -862,6 +885,25 @@ def test_before_after_request_order(app, client):
     rv = client.get("/")
     assert rv.data == b"42"
     assert called == [1, 2, 3, 4, 5, 6]
+
+
+def test_after_request_reverse_registration_order(app, client):
+    @app.after_request
+    def first(response):
+        response.headers["X-Order"] = "first"
+        return response
+
+    @app.after_request
+    def second(response):
+        response.headers["X-Order"] = "second"
+        return response
+
+    @app.route("/")
+    def index():
+        return "42"
+
+    rv = client.get("/")
+    assert rv.headers["X-Order"] == "first"
 
 
 def test_error_handling(app, client):

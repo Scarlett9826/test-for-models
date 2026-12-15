@@ -98,6 +98,26 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_static_and_download_conditional(self, app, client):
+        @app.route("/download")
+        def download():
+            return flask.send_from_directory("static", "index.html")
+
+        for url in ("/static/index.html", "/download"):
+            rv = client.get(url)
+            etag = rv.headers["ETag"]
+            rv.close()
+
+            rv = client.get(url, headers={"If-None-Match": etag})
+            assert rv.status_code == 304
+            rv.close()
+
+            rv = client.get(url, headers={"Range": "bytes=0-3"})
+            assert rv.status_code == 206
+            assert rv.headers["Accept-Ranges"] == "bytes"
+            assert rv.headers["Content-Range"].startswith("bytes 0-3/")
+            rv.close()
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
@@ -234,6 +254,18 @@ class TestNoImports:
 
 
 class TestStreaming:
+    def test_streaming_with_context_after_first_chunk(self, app, client):
+        @app.route("/")
+        def index():
+            def generate():
+                yield "Hello "
+                yield flask.request.args["name"]
+
+            return flask.Response(flask.stream_with_context(generate()))
+
+        rv = client.get("/?name=World")
+        assert rv.data == b"Hello World"
+
     def test_streaming_with_context(self, app, client):
         @app.route("/")
         def index():
