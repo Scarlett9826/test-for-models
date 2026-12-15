@@ -4,6 +4,7 @@ import importlib.util
 import os
 import sys
 import typing as t
+from contextlib import nullcontext
 from datetime import datetime
 from functools import cache
 from functools import update_wrapper
@@ -13,6 +14,7 @@ from werkzeug.exceptions import abort as _wz_abort
 from werkzeug.utils import redirect as _wz_redirect
 from werkzeug.wrappers import Response as BaseResponse
 
+from .globals import _cv_app
 from .globals import _cv_request
 from .globals import current_app
 from .globals import request
@@ -111,7 +113,10 @@ def stream_with_context(
         return update_wrapper(decorator, generator_or_function)  # type: ignore[arg-type]
 
     def generator() -> t.Iterator[t.AnyStr]:
-        if _cv_request.get(None) is None:
+        ctx = _cv_request.get(None)
+        app_ctx = _cv_app.get(None)
+
+        if ctx is None:
             raise RuntimeError(
                 "'stream_with_context' can only be used when a request"
                 " context is active, such as in a view function."
@@ -124,7 +129,9 @@ def stream_with_context(
         yield None  # type: ignore[misc]
 
         try:
-            yield from gen
+            with app_ctx if app_ctx is not None else nullcontext():
+                with ctx:
+                    yield from gen
         finally:
             # Clean up in case the user wrapped a WSGI iterator.
             if hasattr(gen, "close"):
@@ -564,9 +571,6 @@ def send_from_directory(
 
     .. versionadded:: 0.5
     """
-    if "conditional" not in kwargs:
-        kwargs["conditional"] = False
-
     return werkzeug.utils.send_from_directory(  # type: ignore[return-value]
         directory, path, **_prepare_send_file_kwargs(**kwargs)
     )
