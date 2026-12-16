@@ -98,6 +98,22 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_send_from_directory_conditional_and_range(self, app, client):
+        rv = client.get("/static/index.html")
+        assert rv.status_code == 200
+        etag = rv.headers["ETag"]
+        rv.close()
+
+        rv = client.get("/static/index.html", headers={"If-None-Match": etag})
+        assert rv.status_code == 304
+        rv.close()
+
+        rv = client.get("/static/index.html", headers={"Range": "bytes=0-0"})
+        assert rv.status_code == 206
+        assert rv.headers["Accept-Ranges"] == "bytes"
+        assert rv.data == b"<"
+        rv.close()
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
@@ -305,6 +321,18 @@ class TestStreaming:
 
         rv = client.get("/")
         assert rv.data == b"flask"
+
+    def test_stream_keeps_request(self, app, client):
+        @app.route("/")
+        def index():
+            def generate():
+                yield "Hello "
+                yield flask.request.args["name"]
+
+            return flask.Response(flask.stream_with_context(generate()))
+
+        rv = client.get("/?name=World")
+        assert rv.data == b"Hello World"
 
     def test_async_view(self, app, client):
         @app.route("/")

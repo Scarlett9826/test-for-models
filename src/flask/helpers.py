@@ -13,6 +13,7 @@ from werkzeug.exceptions import abort as _wz_abort
 from werkzeug.utils import redirect as _wz_redirect
 from werkzeug.wrappers import Response as BaseResponse
 
+from .globals import _cv_app
 from .globals import _cv_request
 from .globals import current_app
 from .globals import request
@@ -121,10 +122,13 @@ def stream_with_context(
         # current contexts are recorded. The contexts must be pushed after,
         # otherwise their ContextVar will record the wrong event loop during
         # async view functions.
+        ctx = _cv_request.get()
+        app_ctx = _cv_app.get()
         yield None  # type: ignore[misc]
 
         try:
-            yield from gen
+            with app_ctx, ctx:
+                yield from gen
         finally:
             # Clean up in case the user wrapped a WSGI iterator.
             if hasattr(gen, "close"):
@@ -564,9 +568,6 @@ def send_from_directory(
 
     .. versionadded:: 0.5
     """
-    if "conditional" not in kwargs:
-        kwargs["conditional"] = False
-
     return werkzeug.utils.send_from_directory(  # type: ignore[return-value]
         directory, path, **_prepare_send_file_kwargs(**kwargs)
     )
