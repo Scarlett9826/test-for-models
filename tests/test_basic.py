@@ -358,6 +358,25 @@ def test_session_using_samesite_attribute(app, client):
     assert "samesite=lax" in cookie
 
 
+def test_session_cookie_httponly_with_samesite(app, client):
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    app.config.update(SESSION_COOKIE_SAMESITE="Lax")
+    rv = client.get("/")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "samesite=lax" in cookie
+    assert "httponly" in cookie
+
+    app.config.update(SESSION_COOKIE_SAMESITE="Strict")
+    rv = client.get("/")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "samesite=strict" in cookie
+    assert "httponly" in cookie
+
+
 def test_missing_session(app):
     app.secret_key = None
 
@@ -862,6 +881,26 @@ def test_before_after_request_order(app, client):
     rv = client.get("/")
     assert rv.data == b"42"
     assert called == [1, 2, 3, 4, 5, 6]
+
+
+def test_after_request_reverse_order(app, client):
+    @app.after_request
+    def after1(response):
+        response.headers["X-Order"] = "1"
+        return response
+
+    @app.after_request
+    def after2(response):
+        response.headers["X-Order"] = "2"
+        return response
+
+    @app.route("/")
+    def index():
+        return "42"
+
+    rv = client.get("/")
+    # Later registered handlers run first, so the earlier one wins.
+    assert rv.headers["X-Order"] == "1"
 
 
 def test_error_handling(app, client):
