@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextvars
 import importlib.util
 import os
 import sys
@@ -117,6 +118,8 @@ def stream_with_context(
                 " context is active, such as in a view function."
             )
 
+        ctx = contextvars.copy_context()
+
         # Setup code below will run the generator to this point, so that the
         # current contexts are recorded. The contexts must be pushed after,
         # otherwise their ContextVar will record the wrong event loop during
@@ -124,11 +127,17 @@ def stream_with_context(
         yield None  # type: ignore[misc]
 
         try:
-            yield from gen
+            while True:
+                try:
+                    item = ctx.run(next, gen)
+                except StopIteration:
+                    break
+
+                yield item
         finally:
             # Clean up in case the user wrapped a WSGI iterator.
             if hasattr(gen, "close"):
-                gen.close()
+                ctx.run(gen.close)
 
     # Execute the generator to the sentinel value. This ensures the context is
     # preserved in the generator's state. Further iteration will push the
@@ -564,9 +573,6 @@ def send_from_directory(
 
     .. versionadded:: 0.5
     """
-    if "conditional" not in kwargs:
-        kwargs["conditional"] = False
-
     return werkzeug.utils.send_from_directory(  # type: ignore[return-value]
         directory, path, **_prepare_send_file_kwargs(**kwargs)
     )

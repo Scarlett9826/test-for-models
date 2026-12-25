@@ -358,6 +358,43 @@ def test_session_using_samesite_attribute(app, client):
     assert "samesite=lax" in cookie
 
 
+@pytest.mark.parametrize("samesite", ["Lax", "Strict", None])
+def test_session_samesite_keeps_httponly(app, client, samesite):
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    @app.route("/clear")
+    def clear():
+        flask.session.pop("testing")
+        return "Goodbye World"
+
+    app.config["SESSION_COOKIE_SAMESITE"] = samesite
+
+    rv = client.get("/")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+    if samesite is not None:
+        assert f"samesite={samesite.lower()}" in cookie
+
+    rv = client.get("/clear")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "httponly" in cookie
+
+
+def test_session_httponly_disabled_with_samesite(app, client):
+    app.config.update(SESSION_COOKIE_HTTPONLY=False, SESSION_COOKIE_SAMESITE="Lax")
+
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    rv = client.get("/")
+    assert "httponly" not in rv.headers["set-cookie"].lower()
+
+
 def test_missing_session(app):
     app.secret_key = None
 
@@ -862,6 +899,30 @@ def test_before_after_request_order(app, client):
     rv = client.get("/")
     assert rv.data == b"42"
     assert called == [1, 2, 3, 4, 5, 6]
+
+
+def test_after_request_reverse_registration_order(app, client):
+    order = []
+
+    @app.after_request
+    def outer(response):
+        order.append("outer")
+        response.headers["X-Handler"] = "outer"
+        return response
+
+    @app.after_request
+    def inner(response):
+        order.append("inner")
+        response.headers["X-Handler"] = "inner"
+        return response
+
+    @app.route("/")
+    def index():
+        return "42"
+
+    rv = client.get("/")
+    assert order == ["inner", "outer"]
+    assert rv.headers["X-Handler"] == "outer"
 
 
 def test_error_handling(app, client):
@@ -1407,6 +1468,26 @@ def test_static_files(app, client):
     with app.test_request_context():
         assert flask.url_for("static", filename="index.html") == "/static/index.html"
     rv.close()
+
+
+def test_static_files_conditional_and_range(app, client):
+    rv = client.get("/static/index.html", buffered=True)
+    assert rv.status_code == 200
+    assert rv.data.strip() == b"<h1>Hello World!</h1>"
+    etag = rv.headers["ETag"]
+    assert etag
+
+    rv = client.get(
+        "/static/index.html", headers={"If-None-Match": etag}, buffered=True
+    )
+    assert rv.status_code == 304
+    assert rv.data == b""
+
+    rv = client.get("/static/index.html", headers={"Range": "bytes=0-3"}, buffered=True)
+    assert rv.status_code == 206
+    assert rv.headers["Accept-Ranges"] == "bytes"
+    assert rv.headers["Content-Range"].startswith("bytes 0-3/")
+    assert rv.data == b"<h1>"
 
 
 def test_static_url_path():

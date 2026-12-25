@@ -98,6 +98,36 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_send_from_directory_conditional(self, app, client):
+        @app.route("/download")
+        def download():
+            return flask.send_from_directory("static", "index.html")
+
+        @app.route("/download-no-conditional")
+        def download_no_conditional():
+            return flask.send_from_directory("static", "index.html", conditional=False)
+
+        rv = client.get("/download", buffered=True)
+        assert rv.status_code == 200
+        etag = rv.headers["ETag"]
+
+        rv = client.get("/download", headers={"If-None-Match": etag}, buffered=True)
+        assert rv.status_code == 304
+        assert rv.data == b""
+
+        rv = client.get("/download", headers={"Range": "bytes=0-3"}, buffered=True)
+        assert rv.status_code == 206
+        assert rv.headers["Accept-Ranges"] == "bytes"
+        assert rv.data == b"<h1>"
+
+        # Explicit conditional=False is still respected.
+        rv = client.get(
+            "/download-no-conditional",
+            headers={"If-None-Match": etag, "Range": "bytes=0-3"},
+            buffered=True,
+        )
+        assert rv.status_code == 200
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
@@ -305,6 +335,29 @@ class TestStreaming:
 
         rv = client.get("/")
         assert rv.data == b"flask"
+
+    def test_streaming_with_context_multiple_yields(self, app, client):
+        teardown = []
+
+        @app.teardown_request
+        def on_teardown(exc):
+            teardown.append(exc)
+
+        @app.route("/")
+        def index():
+            flask.g.value = "g-value"
+
+            def generate():
+                yield flask.request.args["name"] + "-"
+                yield flask.g.value + "-"
+                yield flask.request.args["name"]
+
+            return flask.Response(flask.stream_with_context(generate()))
+
+        rv = client.get("/?name=World")
+        assert rv.data == b"World-g-value-World"
+        assert teardown == [None]
+        assert not flask.has_request_context()
 
     def test_async_view(self, app, client):
         @app.route("/")
