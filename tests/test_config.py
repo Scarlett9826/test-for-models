@@ -107,6 +107,27 @@ def test_from_prefixed_env_nested(monkeypatch):
     assert app.config["NEW"] == {"K": "v"}
 
 
+def test_from_prefixed_env_nested_override(monkeypatch):
+    monkeypatch.setenv("FLASK_EXIST__OK", "other")
+    monkeypatch.setenv("FLASK_EXIST__NESTED__VALUE", "42")
+    monkeypatch.setenv("FLASK_EXIST__NEW", "new-value")
+
+    app = flask.Flask(__name__)
+    app.config["EXIST"] = {
+        "OK": "default",
+        "KEEP": True,
+        "NESTED": {"VALUE": 1, "SIBLING": "keep"},
+    }
+    app.config.from_prefixed_env()
+
+    assert app.config["EXIST"] == {
+        "OK": "other",
+        "KEEP": True,
+        "NESTED": {"VALUE": 42, "SIBLING": "keep"},
+        "NEW": "new-value",
+    }
+
+
 def test_config_from_mapping():
     app = flask.Flask(__name__)
     app.config.from_mapping({"SECRET_KEY": "config", "TEST_KEY": "foo"})
